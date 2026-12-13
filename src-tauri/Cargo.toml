@@ -1,0 +1,17 @@
+[package]
+name = "nmap-command-center"
+version = "0.1.0"
+description = "A retro cross-platform interface for scoped Nmap assessments"
+authors = ["Security Lab"]
+edition = "2021"
+
+[lib]
+name = "nmap_command_center_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
