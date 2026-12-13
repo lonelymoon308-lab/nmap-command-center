@@ -29,6 +29,9 @@ let selectedProjectId = projects[0]?.id ?? "";
 let latestResults: PortResult[] = [];
 let latestError = "";
 let running = false;
+let openMenu = "";
+let dialog: "project" | "clear-history" | "about" | null = null;
+let noticeMessage = "";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -37,6 +40,28 @@ function load<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function isAllowedScopeEntry(value: string): boolean {
+  const [ipText, prefixText] = value.split("/");
+  const octets = ipText.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
+    return false;
+  }
+  const prefix = prefixText === undefined ? 32 : Number(prefixText);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+  const address = octets.reduce((value, octet) => value * 256 + octet, 0);
+  const size = 2 ** (32 - prefix);
+  const start = Math.floor(address / size) * size;
+  const end = start + size - 1;
+  if (size > 4096) return false;
+  const networks: [number, number][] = [
+    [0x0a000000, 0x0affffff],
+    [0xac100000, 0xac1fffff],
+    [0xc0a80000, 0xc0a8ffff],
+    [0x7f000000, 0x7fffffff],
+  ];
+  return networks.some(([low, high]) => start >= low && end <= high);
 }
 
 function save(): void {
@@ -74,6 +99,10 @@ function parseResults(xml: string): PortResult[] {
         version: [service?.getAttribute("product"), service?.getAttribute("version")]
           .filter(Boolean).join(" ") || "—",
       });
+      app.querySelector("#dismiss-notice")?.addEventListener("click", () => {
+        noticeMessage = "";
+        render();
+      });
     });
   });
   return results;
@@ -91,9 +120,16 @@ function render(): void {
       <header class="titlebar">
         <div class="brand-mark">NCC</div>
         <div class="brand-title">Nmap Command Center <span>v0.1.0</span></div>
-        <div class="window-buttons"><i>_</i><i>□</i><i>×</i></div>
       </header>
-      <div class="menubar"><span>FILE</span><span>VIEW</span><span>TOOLS</span><span>HELP</span><span class="menu-right">READY · ${projects.length} PROJECT(S)</span></div>
+      <nav class="menubar" aria-label="Application menu">
+        ${menuButton("file", "File", [["new-project", "New project", "Ctrl+N"], ["export-project", "Export project…", ""], ["import-project", "Import project…", ""]])}
+        ${menuButton("view", "View", [["view-overview", "Mission control", ""], ["view-scope", "Scope & targets", ""], ["view-profiles", "Scan profiles", ""], ["view-history", "Scan history", ""]])}
+        ${menuButton("tools", "Tools", [["new-scan", "New scan", "Ctrl+Enter"], ["clear-history", "Clear project history…", ""]])}
+        ${menuButton("help", "Help", [["about", "About Nmap Command Center", ""]])}
+        <span class="menu-right">${running ? "SCAN IN PROGRESS" : "READY"} · ${projects.length} PROJECT(S)</span>
+      </nav>
+      <input id="import-file" class="hidden" type="file" accept="application/json,.json" />
+      ${noticeMessage ? `<div class="notice-toast" role="status">${escapeHtml(noticeMessage)}<button id="dismiss-notice" aria-label="Dismiss notification">×</button></div>` : ""}
       <div class="workspace">
         <aside class="sidebar">
           <div class="side-heading">WORKSPACE</div>
@@ -122,7 +158,44 @@ function render(): void {
       </div>
       <div class="statusbar"><span>● SYSTEM READY</span><span>TCP CONNECT · NMAP</span><span>LOCAL DATA ONLY</span></div>
     </div>`;
+  if (dialog) app.insertAdjacentHTML("beforeend", renderDialog());
   bindEvents();
+}
+
+function menuButton(menu: string, label: string, actions: [string, string, string][]): string {
+  const opened = openMenu === menu;
+  return `<div class="menu-wrap">
+    <button class="menu-trigger ${opened ? "menu-open" : ""}" data-menu="${menu}" aria-haspopup="true" aria-expanded="${opened}">${label}</button>
+    ${opened ? `<div class="menu-popup" role="menu">${actions.map(([action, text, shortcut]) => `<button role="menuitem" class="menu-item" data-action="${action}"><span>${text}</span>${shortcut ? `<kbd>${shortcut}</kbd>` : ""}</button>`).join("")}</div>` : ""}
+  </div>`;
+}
+
+function renderDialog(): string {
+  if (dialog === "project") {
+    return `<div class="dialog-backdrop" data-dismiss-dialog>
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <div class="dialog-title"><span>NEW ASSESSMENT</span><button class="dialog-close" data-dismiss-dialog aria-label="Close dialog">×</button></div>
+        <form id="project-form">
+          <div class="dialog-body"><div class="dialog-icon">＋</div><h2 id="dialog-title">Create a project</h2><p>Give this assessment a clear name. You can define its authorized targets next.</p>
+            <label for="project-name">PROJECT NAME</label><input id="project-name" name="name" maxlength="64" required autofocus placeholder="e.g. Internal network review" />
+          </div>
+          <div class="dialog-actions"><button type="button" class="button" data-dismiss-dialog>Cancel</button><button type="submit" class="button primary">CREATE PROJECT</button></div>
+        </form>
+      </section>
+    </div>`;
+  }
+  if (dialog === "clear-history") {
+    return `<div class="dialog-backdrop" data-dismiss-dialog><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <div class="dialog-title"><span>CONFIRM ACTION</span><button class="dialog-close" data-dismiss-dialog aria-label="Close dialog">×</button></div>
+      <div class="dialog-body"><h2 id="dialog-title">Clear this project's scan history?</h2><p>This removes saved scan records for the selected project from this device. This cannot be undone.</p></div>
+      <div class="dialog-actions"><button class="button" data-dismiss-dialog>Cancel</button><button class="button danger" id="confirm-clear-history">CLEAR HISTORY</button></div>
+    </section></div>`;
+  }
+  return `<div class="dialog-backdrop" data-dismiss-dialog><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <div class="dialog-title"><span>ABOUT</span><button class="dialog-close" data-dismiss-dialog aria-label="Close dialog">×</button></div>
+    <div class="dialog-body"><div class="dialog-icon">NCC</div><h2 id="dialog-title">Nmap Command Center</h2><p>Version 0.1.0 · A local desktop interface for organizing authorized Nmap assessments.</p><p>Scans are restricted to the project's explicitly defined private IPv4 scope.</p></div>
+    <div class="dialog-actions"><button class="button primary" data-dismiss-dialog>OK</button></div>
+  </section></div>`;
 }
 
 function pageTitle(): string {
@@ -211,19 +284,76 @@ function resultTable(results: PortResult[]): string {
 }
 
 function addProject(): void {
-  const name = window.prompt("Project name");
-  if (!name?.trim()) return;
+  dialog = "project";
+  openMenu = "";
+  render();
+  requestAnimationFrame(() => app.querySelector<HTMLInputElement>("#project-name")?.focus());
+}
+
+function createProject(name: string): void {
+  if (!name.trim()) return;
   const project = { id: crypto.randomUUID(), name: name.trim(), scope: [] };
   projects = [project, ...projects];
   selectedProjectId = project.id;
   page = "overview";
   latestResults = [];
   latestError = "";
+  dialog = null;
   save();
   render();
 }
 
 function bindEvents(): void {
+  app.querySelectorAll<HTMLButtonElement>(".menu-trigger").forEach((button) => button.addEventListener("click", () => {
+    openMenu = openMenu === button.dataset.menu ? "" : button.dataset.menu ?? "";
+    render();
+  }));
+  app.querySelectorAll<HTMLButtonElement>(".menu-item").forEach((button) => button.addEventListener("click", () => {
+    const action = button.dataset.action;
+    openMenu = "";
+    render();
+    if (action === "new-project") addProject();
+    else if (action === "export-project") exportProject();
+    else if (action === "import-project") app.querySelector<HTMLInputElement>("#import-file")?.click();
+    else if (action?.startsWith("view-")) {
+      page = action.slice(5);
+      render();
+    } else if (action === "new-scan") {
+      page = "overview";
+      render();
+      app.querySelector<HTMLInputElement>("#scan-target")?.focus();
+    } else if (action === "clear-history") {
+      if (currentProject()) {
+        dialog = "clear-history";
+        render();
+      }
+    } else if (action === "about") {
+      dialog = "about";
+      render();
+    } else render();
+  }));
+  app.querySelector("#project-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = app.querySelector<HTMLInputElement>("#project-name")?.value ?? "";
+    createProject(name);
+  });
+  app.querySelectorAll<HTMLElement>("[data-dismiss-dialog]").forEach((element) => element.addEventListener("click", (event) => {
+    if (event.target === element || element.matches("button")) {
+      dialog = null;
+      render();
+    }
+  }));
+  app.querySelector("#confirm-clear-history")?.addEventListener("click", () => {
+    const project = currentProject();
+    if (project) {
+      history = history.filter((record) => record.projectId !== project.id);
+      latestResults = [];
+      save();
+    }
+    dialog = null;
+    render();
+  });
+  app.querySelector<HTMLInputElement>("#import-file")?.addEventListener("change", importProject);
   app.querySelectorAll<HTMLElement>("[data-page]").forEach((button) => button.addEventListener("click", () => {
     page = button.dataset.page ?? "overview";
     render();
@@ -238,8 +368,8 @@ function bindEvents(): void {
   });
   app.querySelector("#quick-scan")?.addEventListener("click", () => {
     page = "overview";
-    document.querySelector<HTMLInputElement>("#authorized")?.focus();
     render();
+    app.querySelector<HTMLInputElement>("#scan-target")?.focus();
   });
   app.querySelector<HTMLSelectElement>("#scan-profile")?.addEventListener("change", (event) => {
     app.querySelector("#custom-ports-wrap")?.classList.toggle("hidden", (event.currentTarget as HTMLSelectElement).value !== "custom");
@@ -248,17 +378,20 @@ function bindEvents(): void {
     event.preventDefault();
     const input = app.querySelector<HTMLInputElement>("#scope-input")!;
     const value = input.value.trim();
-    if (!/^(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?$/.test(value)) {
-      window.alert("Enter an IPv4 address or CIDR range, for example 192.168.1.0/24.");
+    if (!isAllowedScopeEntry(value)) {
+      noticeMessage = "Enter a valid private or loopback IPv4 address/CIDR (up to 4,096 addresses).";
+      render();
       return;
     }
     const project = currentProject();
     if (!project) return;
     if (project.scope.includes(value)) {
-      window.alert("That target is already in this project's scope.");
+      noticeMessage = "That target is already in this project's scope.";
+      render();
       return;
     }
     project.scope.push(value);
+    noticeMessage = "";
     save();
     render();
   });
@@ -285,6 +418,73 @@ function bindEvents(): void {
     render();
   }));
   app.querySelector("#export-results")?.addEventListener("click", exportCsv);
+}
+
+function downloadFile(filename: string, contents: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportProject(): void {
+  const project = currentProject();
+  if (!project) {
+    noticeMessage = "Create or select a project before exporting.";
+    render();
+    return;
+  }
+  const data = {
+    format: "nmap-command-center-project",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    project,
+    history: history.filter((record) => record.projectId === project.id),
+  };
+  downloadFile(`${project.name.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase() || "project"}.ncc.json`, JSON.stringify(data, null, 2), "application/json");
+}
+
+async function importProject(event: Event): Promise<void> {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const data: unknown = JSON.parse(await file.text());
+    if (!data || typeof data !== "object") throw new Error("The selected file is not a project export.");
+    const imported = data as { format?: string; version?: number; project?: Partial<Project>; history?: ScanRecord[] };
+    if (imported.format !== "nmap-command-center-project" || imported.version !== 1 ||
+        typeof imported.project?.name !== "string" || !Array.isArray(imported.project.scope)) {
+      throw new Error("Unsupported or invalid project file.");
+    }
+    if (imported.project.scope.some((entry) => typeof entry !== "string" || !isAllowedScopeEntry(entry))) {
+      throw new Error("Project contains an invalid or out-of-scope target.");
+    }
+    const project: Project = {
+      id: crypto.randomUUID(),
+      name: imported.project.name.trim().slice(0, 64) || "Imported project",
+      scope: imported.project.scope.filter((item): item is string => typeof item === "string"),
+    };
+    const oldId = imported.project.id;
+    const importedHistory = Array.isArray(imported.history)
+      ? imported.history.filter((record) => record && record.projectId === oldId && typeof record.xml === "string")
+        .map((record) => ({ ...record, id: crypto.randomUUID(), projectId: project.id }))
+      : [];
+    projects = [project, ...projects];
+    history = [...importedHistory, ...history].slice(0, 100);
+    selectedProjectId = project.id;
+    page = "overview";
+    latestResults = [];
+    noticeMessage = "";
+    save();
+    render();
+  } catch (error) {
+    noticeMessage = `Import failed: ${String(error)}`;
+    render();
+  } finally {
+    input.value = "";
+  }
 }
 
 async function runScan(): Promise<void> {
@@ -334,11 +534,33 @@ async function runScan(): Promise<void> {
 function exportCsv(): void {
   const rows = [["Host", "Port", "Service", "Version"], ...latestResults.map((item) => [item.host, item.port, item.service, item.version])];
   const csv = rows.map((row) => row.map((field) => `"${field.replaceAll('"', '""')}"`).join(",")).join("\r\n");
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  link.download = "nmap-results.csv";
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadFile("nmap-results.csv", csv, "text/csv;charset=utf-8");
 }
+
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element) || !event.target.closest(".menu-wrap")) {
+    if (openMenu) {
+      openMenu = "";
+      render();
+    }
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && (dialog || openMenu)) {
+    dialog = null;
+    openMenu = "";
+    render();
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
+    event.preventDefault();
+    addProject();
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && currentProject()?.scope.length) {
+    event.preventDefault();
+    page = "overview";
+    render();
+    app.querySelector<HTMLInputElement>("#scan-target")?.focus();
+  }
+});
 
 render();
