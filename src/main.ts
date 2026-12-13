@@ -119,7 +119,7 @@ function render(): void {
     <div class="desktop">
       <header class="titlebar">
         <div class="brand-mark">NCC</div>
-        <div class="brand-title">Nmap Command Center <span>v0.1.0</span></div>
+        <div class="brand-title">Nmap Command Center <span>v0.1.1</span></div>
       </header>
       <nav class="menubar" aria-label="Application menu">
         ${menuButton("file", "File", [["new-project", "New project", "Ctrl+N"], ["export-project", "Export project…", ""], ["import-project", "Import project…", ""]])}
@@ -193,7 +193,7 @@ function renderDialog(): string {
   }
   return `<div class="dialog-backdrop" data-dismiss-dialog><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
     <div class="dialog-title"><span>ABOUT</span><button class="dialog-close" data-dismiss-dialog aria-label="Close dialog">×</button></div>
-    <div class="dialog-body"><div class="dialog-icon">NCC</div><h2 id="dialog-title">Nmap Command Center</h2><p>Version 0.1.0 · A local desktop interface for organizing authorized Nmap assessments.</p><p>Scans are restricted to the project's explicitly defined private IPv4 scope.</p></div>
+    <div class="dialog-body"><div class="dialog-icon">NCC</div><h2 id="dialog-title">Nmap Command Center</h2><p>Version 0.1.1 · A local desktop interface for organizing authorized Nmap assessments.</p><p>Scans are restricted to the project's explicitly defined private IPv4 scope.</p></div>
     <div class="dialog-actions"><button class="button primary" data-dismiss-dialog>OK</button></div>
   </section></div>`;
 }
