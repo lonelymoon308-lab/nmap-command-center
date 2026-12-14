@@ -6,12 +6,13 @@ A retro-styled, cross-platform desktop interface for organizing and running **au
 
 ## Features
 
-- Retro desktop UI with projects, scope management, profiles, results, and history
+- Phosphor-green CRT desktop UI with a matching application icon
+- Projects, explicit scope management, scan profiles, results, history, and reports
 - Scope guard: each scan target must fit inside one of the selected project's IPv4 entries
-- Quick, common-service, and custom TCP port profiles
+- Quick, common-service, web-service, top-1000, and bounded custom TCP port profiles
 - TCP connect scanning with light service-version detection and moderate timing
-- Live result table with CSV export
-- Scan history saved locally in the browser's app storage
+- Live progress, cancellation, and result table with CSV, JSON, and HTML exports
+- Project-level reports and scan history saved locally in the app's webview storage
 - Cross-platform Tauri desktop target: Linux, Windows, and macOS
 
 ## Requirements
@@ -50,11 +51,11 @@ Packages must be built separately for each target OS. Tauri's supported cross-co
 
 1. Create a project and add the IPv4 address or CIDR range authorized for that assessment.
 2. Select a target that is wholly contained within the project's scope.
-3. Choose Quick, Common, or Custom TCP ports.
+3. Choose a scan profile and review its port range.
 4. Confirm authorization for the selected target and start the scan.
-5. Review the discovered open ports and export the result table as CSV.
+5. Follow progress, cancel if needed, review discovered ports, and export results or reports.
 
-The backend accepts only RFC1918 private or loopback IPv4 literals and CIDR ranges. Each project scope entry is capped at 4,096 addresses, each scan target at 256 addresses, and custom port scans at 1,000 unique ports. Public Internet targets are rejected. The app does not expose arbitrary Nmap arguments, NSE scripts, OS detection, UDP scans, or evasion options.
+The backend accepts only RFC1918 private or loopback IPv4 literals and CIDR ranges. Hostnames (including website URLs) and public Internet targets are rejected. Each project scope entry is capped at 4,096 addresses, each scan target at 256 addresses, and custom port scans at 1,000 unique ports. The app does not expose arbitrary Nmap arguments, NSE scripts, OS detection, UDP scans, or evasion options.
 
 ## Development checks
 

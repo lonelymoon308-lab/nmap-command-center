@@ -1,6 +1,6 @@
 [package]
 name = "nmap-command-center"
-version = "0.1.1"
+version = "0.1.2"
 description = "A retro cross-platform interface for scoped Nmap assessments"
 authors = ["Security Lab"]
 edition = "2021"

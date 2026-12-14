@@ -1,11 +1,15 @@
 use serde::Serialize;
 use std::net::Ipv4Addr;
+use std::process::Child;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 mod commands;
 
 const MAX_TARGET_ADDRESSES: u32 = 256;
 const MAX_SCOPE_ADDRESSES: u64 = 4096;
 const MAX_CUSTOM_PORTS: usize = 1000;
+const MAX_PORT: u16 = u16::MAX;
 const ALLOWED_NETWORKS: [&str; 4] = [
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -13,10 +17,21 @@ const ALLOWED_NETWORKS: [&str; 4] = [
     "127.0.0.0/8",
 ];
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct ScanOutput {
     pub xml: String,
     pub command: String,
+}
+
+#[derive(Default)]
+pub struct ScanState {
+    pub active: Arc<Mutex<Option<ActiveScan>>>,
+}
+
+pub struct ActiveScan {
+    pub id: String,
+    pub child: Arc<Mutex<Child>>,
+    pub cancelled: Arc<AtomicBool>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,22 +108,43 @@ fn is_allowed_range(range: &Ipv4Range) -> bool {
 }
 
 fn validate_ports(ports: &str) -> Result<String, String> {
-    let mut parsed = Vec::new();
+    let mut parsed = std::collections::BTreeSet::new();
     for raw in ports.split(',') {
-        let port: u16 = raw
-            .trim()
-            .parse()
-            .map_err(|_| format!("Invalid TCP port: {raw}"))?;
-        if port == 0 {
-            return Err("Ports must be between 1 and 65535".into());
+        let token = raw.trim();
+        if token.is_empty() {
+            return Err("Port list contains an empty entry".into());
         }
-        if !parsed.contains(&port) {
-            parsed.push(port);
+        let (start, end) = match token.split_once('-') {
+            Some((start, end)) => {
+                let start = parse_port(start, token)?;
+                let end = parse_port(end, token)?;
+                if end < start {
+                    return Err(format!("Invalid TCP port range: {token}"));
+                }
+                (start, end)
+            }
+            None => {
+                let port = parse_port(token, token)?;
+                (port, port)
+            }
+        };
+        if usize::from(end - start) + 1 > MAX_CUSTOM_PORTS {
+            return Err(format!(
+                "A custom port range may contain at most {MAX_CUSTOM_PORTS} ports"
+            ));
+        }
+        for port in start..=end {
+            parsed.insert(port);
+            if parsed.len() > MAX_CUSTOM_PORTS {
+                return Err(format!(
+                    "Choose at most {MAX_CUSTOM_PORTS} unique TCP ports"
+                ));
+            }
         }
     }
-    if parsed.is_empty() || parsed.len() > MAX_CUSTOM_PORTS {
+    if parsed.is_empty() {
         return Err(format!(
-            "Choose between 1 and {MAX_CUSTOM_PORTS} unique ports"
+            "Choose between 1 and {MAX_CUSTOM_PORTS} unique TCP ports"
         ));
     }
     Ok(parsed
@@ -116,6 +152,17 @@ fn validate_ports(ports: &str) -> Result<String, String> {
         .map(u16::to_string)
         .collect::<Vec<_>>()
         .join(","))
+}
+
+fn parse_port(value: &str, token: &str) -> Result<u16, String> {
+    let port: u16 = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid TCP port or range: {token}"))?;
+    if port == 0 || port > MAX_PORT {
+        return Err(format!("TCP ports must be between 1 and {MAX_PORT}"));
+    }
+    Ok(port)
 }
 
 pub fn build_nmap_args(
@@ -141,6 +188,9 @@ pub fn build_nmap_args(
         "2".into(),
         "--host-timeout".into(),
         "120s".into(),
+        "--stats-every".into(),
+        "2s".into(),
+        "--reason".into(),
         "-oX".into(),
         "-".into(),
     ];
@@ -150,6 +200,11 @@ pub fn build_nmap_args(
             "-p".into(),
             "21,22,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080".into(),
         ]),
+        "web" => args.extend([
+            "-p".into(),
+            "80,443,3000,5000,8000,8080,8443,8888,9000,9443".into(),
+        ]),
+        "top1000" => args.extend(["--top-ports".into(), "1000".into()]),
         "custom" => args.extend(["-p".into(), validate_ports(custom_ports)?]),
         _ => return Err("Unknown scan profile".into()),
     }
@@ -160,7 +215,11 @@ pub fn build_nmap_args(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::run_scan])
+        .manage(ScanState::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::start_scan,
+            commands::cancel_scan
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Nmap Command Center");
 }
@@ -201,7 +260,10 @@ mod tests {
         assert!(validate_scope("10.0.0.0/24", &["0.0.0.0/0".into()]).is_err());
         assert!(validate_scope("8.8.8.8", &["8.8.8.8".into()]).is_err());
         assert!(validate_ports("80,70000").is_err());
-        assert!(validate_ports("1-100").is_err());
+        assert!(validate_ports("1-100").is_ok());
+        assert!(validate_ports("1-2000").is_err());
+        assert!(validate_ports("80,,443").is_err());
+        assert!(validate_ports("90-80").is_err());
     }
 
     #[test]
@@ -209,5 +271,27 @@ mod tests {
         assert!(validate_scope("10.0.8.0/24", &["10.0.0.0/20".into()]).is_ok());
         assert!(validate_scope("10.0.0.0/23", &["10.0.0.0/20".into()]).is_err());
         assert!(validate_scope("127.0.0.1", &["127.0.0.1".into()]).is_ok());
+    }
+
+    #[test]
+    fn supports_bounded_custom_ranges_and_controlled_profiles() {
+        assert_eq!(
+            validate_ports("80,443,8000-8002").unwrap(),
+            "80,443,8000,8001,8002"
+        );
+        let web =
+            build_nmap_args("192.168.1.10", &["192.168.1.0/24".into()], "web", "", true).unwrap();
+        assert!(web
+            .windows(2)
+            .any(|pair| pair == ["-p", "80,443,3000,5000,8000,8080,8443,8888,9000,9443"]));
+        let top = build_nmap_args(
+            "192.168.1.10",
+            &["192.168.1.0/24".into()],
+            "top1000",
+            "",
+            true,
+        )
+        .unwrap();
+        assert!(top.windows(2).any(|pair| pair == ["--top-ports", "1000"]));
     }
 }
