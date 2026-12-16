@@ -36,8 +36,9 @@ sudo apt install nmap
 
 Open the repository's **Releases** page to download the installers produced
 for tagged versions: Linux x86-64 `.deb` and AppImage, Windows x86-64 `.exe`
-installer, and macOS `.dmg` plus a ZIP containing the `.app`. Install Nmap
-separately; it is not bundled with the application.
+installer, and macOS `.dmg`. The macOS image is unsigned and may require
+confirming the first launch in Gatekeeper. Install Nmap separately; it is not
+bundled with the application.
 
 Install the Debian package on Kali/Debian with:
 

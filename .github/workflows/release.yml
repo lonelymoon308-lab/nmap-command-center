@@ -72,13 +72,10 @@ jobs:
       - run: npm ci
       - name: Build macOS disk image
         run: npm run tauri build -- --bundles dmg
-      - name: Archive the macOS application
+      - name: Stage macOS disk image
         run: |
           mkdir -p dist
-          app_path="$(find 'src-tauri/target/release/bundle/macos' -maxdepth 1 -name '*.app' -print -quit)"
-          test -n "$app_path"
           cp src-tauri/target/release/bundle/dmg/*.dmg dist/
-          ditto -c -k --sequesterRsrc --keepParent "$app_path" "dist/Nmap-Command-Center-${GITHUB_REF_NAME}-macos-$(uname -m).zip"
       - uses: actions/upload-artifact@v4
         with:
           name: nmap-command-center-macos
