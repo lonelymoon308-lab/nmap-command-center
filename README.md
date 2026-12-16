@@ -32,6 +32,19 @@ sudo apt update
 sudo apt install nmap
 ```
 
+## Download installers
+
+Open the repository's **Releases** page to download the installers produced
+for tagged versions: Linux x86-64 `.deb` and AppImage, Windows x86-64 `.exe`
+installer, and macOS `.dmg` plus a ZIP containing the `.app`. Install Nmap
+separately; it is not bundled with the application.
+
+Install the Debian package on Kali/Debian with:
+
+```bash
+sudo apt install ./nmap-command-center_VERSION_amd64.deb
+```
+
 ## Run in development
 
 ```bash
